@@ -289,6 +289,63 @@ final class PlistStore {
         log("wrote + verified + synced cfprefsd (\(changes.count) key(s)) in \(domain.fileName)")
     }
 
+    // MARK: - Arbitrary app preference domains (per-app Liquid Glass)
+
+    private func flushPreferencesDaemon(forBundleID bundleID: String) {
+        Self.cfPrefsFlushFn?(bundleID as CFString, kCFPreferencesCurrentUser)
+    }
+
+    private func validBundleID(_ bundleID: String) -> Bool {
+        !bundleID.isEmpty && !bundleID.contains("/") && !bundleID.contains("..")
+            && bundleID != PlistDomain.globalPreferences.rawValue
+    }
+
+    /// Returns bundle IDs whose preference plist sets any of `keys` to false.
+    func bundleIDsWithFalseValue(forKeys keys: [String], among bundleIDs: [String]) -> Set<String> {
+        guard (try? Hotd0g.grant("/private/var/mobile/Library")) != nil else { return [] }
+        var result: Set<String> = []
+        for bundleID in bundleIDs where validBundleID(bundleID) {
+            let path = "/private/var/mobile/Library/Preferences/" + bundleID + ".plist"
+            guard let data = FileManager.default.contents(atPath: path),
+                  let dict = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any]
+            else { continue }
+            if keys.contains(where: { (dict[$0] as? NSNumber)?.boolValue == false && dict[$0] != nil }) {
+                result.insert(bundleID)
+            }
+        }
+        return result
+    }
+
+    /// Writes `changes` to `/private/var/mobile/Library/Preferences/<bundleID>.plist`
+    /// via hotd0g, same mechanism as fixed domains. Nil values remove keys.
+    func write(bundleID: String, changes: [String: Any?], log: (String) -> Void) throws {
+        guard validBundleID(bundleID), !changes.isEmpty else {
+            throw PlistStoreError.io("invalid bundle ID or empty changes")
+        }
+        try Hotd0g.grant("/private/var/mobile/Library")
+        let path = "/private/var/mobile/Library/Preferences/" + bundleID + ".plist"
+        let url = URL(fileURLWithPath: path)
+        flushPreferencesDaemon(forBundleID: bundleID)
+        let existing = try Hotd0g.readOptional(path) ?? (try StoredFile.readIfPresent(url))
+        var dict = try existing.map { try StoredFile.dictionary($0, at: url) } ?? [:]
+        for (key, value) in changes {
+            if let value { dict[key] = value } else { dict.removeValue(forKey: key) }
+        }
+        guard let data = try? PropertyListSerialization.data(fromPropertyList: dict, format: .binary, options: 0),
+              data.starts(with: Data("bplist00".utf8)),
+              (try? StoredFile.dictionary(data, at: url)) != nil else {
+            throw PlistStoreError.io("could not encode valid binary plist for \(bundleID).plist")
+        }
+        do {
+            try Hotd0g.writeVerified(path, data, creating: true)
+        } catch {
+            throw PlistStoreError.io("\(bundleID).plist write/verify failed: \(error.localizedDescription)")
+        }
+        flushPreferencesDaemon(forBundleID: bundleID)
+        FacetLog.shared.append("[prefs] wrote per-app keys in \(bundleID).plist")
+        log("wrote per-app keys in \(bundleID).plist")
+    }
+
     // MARK: - Restore
 
     /// Legacy installations recorded key names only. Preserve their removal
