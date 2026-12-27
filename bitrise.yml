@@ -14,15 +14,18 @@ workflows:
         - content: |-
             #!/usr/bin/env bash
             set -ex
+            cd "$BITRISE_SOURCE_DIR"
+            pwd
+            ls -la
             if [ -d /Applications/Xcode_26.5.app ]; then
               sudo xcode-select -s /Applications/Xcode_26.5.app
             fi
             xcodebuild -version
             brew install ldid
-            tests/verify_display_color.sh
-            tests/verify_lock_screen.sh
-            tests/verify_package_safety.sh
-            tests/verify_no_springboard_private_headers.sh
+            bash tests/verify_display_color.sh
+            bash tests/verify_lock_screen.sh
+            bash tests/verify_package_safety.sh
+            bash tests/verify_no_springboard_private_headers.sh
             make package FINALPACKAGE=1
             IPA=$(ls -t packages/Facet_*.ipa | head -n 1)
             test -n "$IPA"
