@@ -5,7 +5,7 @@ project_type: ios
 workflows:
   primary:
     summary: Build Facet IPA (mirrors .github/workflows/build.yml)
-    description: Install ldid, run regression scripts, make package, deploy IPA artifact.
+    description: Run regression scripts, build unsigned IPA with ldid, deploy artifact.
     steps:
     - git-clone@8: {}
     - script@1:
@@ -13,25 +13,44 @@ workflows:
         inputs:
         - content: |-
             #!/usr/bin/env bash
-            set -ex
+            set -euo pipefail
             cd "$BITRISE_SOURCE_DIR"
-            pwd
-            ls -la
             if [ -d /Applications/Xcode_26.5.app ]; then
               sudo xcode-select -s /Applications/Xcode_26.5.app
             fi
             xcodebuild -version
+            scripts/test-version-extraction.sh
+            scripts/test-display-color-regression.sh
+            scripts/test-lock-screen-regression.sh
+            scripts/test-package-safety.sh
+            scripts/test-no-springboard-private-headers.sh
             brew install ldid
-            bash tests/verify_display_color.sh
-            bash tests/verify_lock_screen.sh
-            bash tests/verify_package_safety.sh
-            bash tests/verify_no_springboard_private_headers.sh
-            make package FINALPACKAGE=1
-            IPA=$(ls -t packages/Facet_*.ipa | head -n 1)
-            test -n "$IPA"
-            mkdir -p "$BITRISE_DEPLOY_DIR"
-            cp "$IPA" "$BITRISE_DEPLOY_DIR/"
-            ls -lh "$BITRISE_DEPLOY_DIR"
+            version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Facet/Info.plist)"
+            build_number="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Facet/Info.plist)"
+            artifact_name="Facet-${version}-${build_number}-unsigned.ipa"
+            echo "Artifact: ${artifact_name}"
+            derived_data_path="$(mktemp -d)/DerivedData"
+            xcodebuild \
+              -project Facet.xcodeproj \
+              -scheme Facet \
+              -configuration Release \
+              -sdk iphoneos \
+              -destination 'generic/platform=iOS' \
+              -derivedDataPath "$derived_data_path" \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY='' \
+              build
+            app_path="$derived_data_path/Build/Products/Release-iphoneos/Facet.app"
+            test -d "$app_path"
+            entitlements_path="$(mktemp -d)/Facet.entitlements"
+            scripts/generate-entitlements.sh "$entitlements_path"
+            ldid -S"$entitlements_path" "$app_path/Facet"
+            payload_dir="$(mktemp -d)/Payload"
+            mkdir -p "$payload_dir" "$BITRISE_DEPLOY_DIR"
+            cp -R "$app_path" "$payload_dir/Facet.app"
+            (cd "$(dirname "$payload_dir")" && zip -qry "$BITRISE_DEPLOY_DIR/$artifact_name" Payload)
+            ls -lh "$BITRISE_DEPLOY_DIR/$artifact_name"
     - deploy-to-bitrise-io@3: {}
     triggers:
       push:
