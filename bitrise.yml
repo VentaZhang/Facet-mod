@@ -4,8 +4,8 @@ default_step_lib_source: https://github.com/bitrise-io/bitrise-steplib.git
 project_type: ios
 workflows:
   primary:
-    summary: Build Facet IPA (mirrors .github/workflows/build.yml)
-    description: Run regression scripts, build unsigned IPA with ldid, deploy artifact.
+    summary: Build Facet IPA (adapted from .github/workflows/build.yml)
+    description: Run existing regression scripts, build unsigned IPA with ldid, deploy artifact.
     steps:
     - git-clone@8: {}
     - script@1:
@@ -19,14 +19,15 @@ workflows:
               sudo xcode-select -s /Applications/Xcode_26.5.app
             fi
             xcodebuild -version
-            scripts/test-version-extraction.sh
-            scripts/test-display-color-regression.sh
-            scripts/test-lock-screen-regression.sh
-            scripts/test-package-safety.sh
-            scripts/test-no-springboard-private-headers.sh
+            for test_script in scripts/test-*.sh; do
+              echo "Running $test_script"
+              bash "$test_script"
+            done
             brew install ldid
-            version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Facet/Info.plist)"
-            build_number="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Facet/Info.plist)"
+            info_plist="$(find Facet -name Info.plist -print -quit)"
+            test -n "$info_plist"
+            version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$info_plist")"
+            build_number="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$info_plist")"
             artifact_name="Facet-${version}-${build_number}-unsigned.ipa"
             echo "Artifact: ${artifact_name}"
             derived_data_path="$(mktemp -d)/DerivedData"
@@ -43,9 +44,7 @@ workflows:
               build
             app_path="$derived_data_path/Build/Products/Release-iphoneos/Facet.app"
             test -d "$app_path"
-            entitlements_path="$(mktemp -d)/Facet.entitlements"
-            scripts/generate-entitlements.sh "$entitlements_path"
-            ldid -S"$entitlements_path" "$app_path/Facet"
+            ldid -SFacet.entitlements "$app_path/Facet"
             payload_dir="$(mktemp -d)/Payload"
             mkdir -p "$payload_dir" "$BITRISE_DEPLOY_DIR"
             cp -R "$app_path" "$payload_dir/Facet.app"
