@@ -855,3 +855,8 @@
 "Original Watch pairing settings restored. Restart your iPhone if nanoregistryd still holds the previous compatibility table in memory." = "已还原原始手表配对设置；如后台 nanoregistryd 仍缓存旧兼容表，重启一次手机即可恢复。";
 "Existing paired Watch data is preserved. Reopen the Watch app after tapping Apply (restart your iPhone once if nanoregistryd already cached the compatibility table since boot). Note: major protocol mismatches across very distant watchOS generations may still limit some newer watch faces or sync features." = "不会影响已配对手表的数据。点击「应用」后重开 Watch App 即可配对（若后台 nanoregistryd 自开机后已初始化过旧兼容表，重启一次手机即可）。注：跨越多代蓝牙同步协议大改时，个别新表盘或同步特性仍可能受限。";
 "Pending changes — tap Apply to write" = "有未应用的修改，请点击「应用」写入";
+"Per-App Liquid Glass" = "分 App 液态玻璃";
+"All apps are on by default. Turn off apps that crash; force-quit and reopen them to apply." = "默认全部开启。把闪退的 App 关掉，强退重开后生效。";
+"Loading apps…" = "正在加载应用…";
+"No apps found." = "没有找到应用。";
+"Keep the two global force switches on. Apps turned off here get both keys written as false in their own preference domain; force-quit and reopen the app to apply." = "请保持上方两个全局强开开关开启。在这里关掉的 App，会把这两个键以 false 写进它自己的偏好域；强退重开该 App 后生效。";
