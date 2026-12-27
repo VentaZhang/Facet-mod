@@ -24,7 +24,7 @@ workflows:
             test -f "$info_plist"
             version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$info_plist")"
             build_number="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$info_plist")"
-            artifact_name="Facet-${version}-${build_number}-unsigned.ipa"
+            artifact_name="Facet-${version}-${build_number}-unsigned.ipa.zip"
             echo "Artifact: ${artifact_name}"
             derived_data_path="$(mktemp -d)/DerivedData"
             xcodebuild \
