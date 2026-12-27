@@ -300,8 +300,8 @@ final class PlistStore {
             && bundleID != PlistDomain.globalPreferences.rawValue
     }
 
-    /// Returns bundle IDs whose preference plist sets any of `keys` to false.
-    func bundleIDsWithFalseValue(forKeys keys: [String], among bundleIDs: [String]) -> Set<String> {
+    /// Returns bundle IDs whose preference plist sets any of `keys` to true.
+    func bundleIDsWithTrueValue(forKeys keys: [String], among bundleIDs: [String]) -> Set<String> {
         guard (try? Hotd0g.grant("/private/var/mobile/Library")) != nil else { return [] }
         var result: Set<String> = []
         for bundleID in bundleIDs where validBundleID(bundleID) {
@@ -309,7 +309,7 @@ final class PlistStore {
             guard let data = FileManager.default.contents(atPath: path),
                   let dict = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any]
             else { continue }
-            if keys.contains(where: { (dict[$0] as? NSNumber)?.boolValue == false && dict[$0] != nil }) {
+            if keys.contains(where: { (dict[$0] as? NSNumber)?.boolValue == true }) {
                 result.insert(bundleID)
             }
         }

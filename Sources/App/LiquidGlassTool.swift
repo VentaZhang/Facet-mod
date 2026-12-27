@@ -314,7 +314,7 @@ struct LiquidGlassTool: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L("Per-App Liquid Glass"))
-                        Text(L("All apps are on by default. Turn off apps that crash; force-quit and reopen them to apply."))
+                        Text(L("Whitelist: all apps are off by default. Turn on only the apps you want; force-quit and reopen them to apply."))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -438,9 +438,10 @@ struct LiquidGlassTool: View {
     }
 }
 
-/// Per-app override for the two force-enable keys. The global switches stay
-/// on in .GlobalPreferences; turning an app off writes both keys as false
-/// into that app's own preference domain, turning it back on removes them.
+/// Per-app whitelist for the two force-enable keys. The global switches in
+/// .GlobalPreferences stay off (removed when this page loads); turning an
+/// app on writes both keys as true into that app's own preference domain,
+/// turning it off removes them.
 struct LiquidGlassPerAppView: View {
     static let forceKeys = [
         "com.apple.SwiftUI.IgnoreSolariumLinkedOnCheck",
@@ -448,7 +449,8 @@ struct LiquidGlassPerAppView: View {
     ]
 
     @State private var apps: [AppBadgeItem] = []
-    @State private var disabled: Set<String> = []
+    @State private var enabled: Set<String> = []
+    @State private var enablingAll = false
     @State private var query = ""
     @State private var loading = true
     @State private var busyIDs: Set<String> = []
@@ -466,6 +468,18 @@ struct LiquidGlassPerAppView: View {
     var body: some View {
         List {
             Section {
+                Button {
+                    enableAll()
+                } label: {
+                    if enablingAll {
+                        HStack { ProgressView(); Text(L("Enabling all apps…")) }
+                    } else {
+                        Label(L("Enable all apps"), systemImage: "checkmark.circle")
+                    }
+                }
+                .disabled(loading || enablingAll || apps.isEmpty)
+            }
+            Section {
                 if loading {
                     HStack { ProgressView(); Text(L("Loading apps…")) }
                 } else if filtered.isEmpty {
@@ -473,7 +487,7 @@ struct LiquidGlassPerAppView: View {
                 }
                 ForEach(filtered) { app in
                     Toggle(isOn: Binding(
-                        get: { !disabled.contains(app.bundleID) },
+                        get: { enabled.contains(app.bundleID) },
                         set: { setEnabled($0, for: app) }
                     )) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -483,10 +497,10 @@ struct LiquidGlassPerAppView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    .disabled(busyIDs.contains(app.bundleID))
+                    .disabled(busyIDs.contains(app.bundleID) || enablingAll)
                 }
             } footer: {
-                Text(L("Keep the two global force switches on. Apps turned off here get both keys written as false in their own preference domain; force-quit and reopen the app to apply."))
+                Text(L("Whitelist mode: the two global force switches are turned off. Apps turned on here get both keys written as true in their own preference domain; force-quit and reopen the app to apply."))
             }
         }
         .navigationTitle(L("Per-App Liquid Glass"))
@@ -509,24 +523,29 @@ struct LiquidGlassPerAppView: View {
             let sorted = items.sorted {
                 $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
             }
-            let off = PlistStore.shared.bundleIDsWithFalseValue(
+            // Whitelist requires the global force keys to be off, otherwise
+            // every app is forced regardless of the per-app setting.
+            var globalOff: [String: Any?] = [:]
+            for key in Self.forceKeys { globalOff.updateValue(nil, forKey: key) }
+            _ = try? PlistStore.shared.write(.globalPreferences, changes: globalOff, log: { _ in })
+            let on = PlistStore.shared.bundleIDsWithTrueValue(
                 forKeys: Self.forceKeys, among: sorted.map(\.bundleID))
-            return (sorted, off)
+            return (sorted, on)
         }.value
         apps = result.0
-        disabled = result.1
+        enabled = result.1
         loading = false
     }
 
     private func setEnabled(_ enabled: Bool, for app: AppBadgeItem) {
         let bundleID = app.bundleID
-        if enabled { disabled.remove(bundleID) } else { disabled.insert(bundleID) }
+        if enabled { self.enabled.insert(bundleID) } else { self.enabled.remove(bundleID) }
         busyIDs.insert(bundleID)
         Task {
             let error: String? = await Task.detached(priority: .userInitiated) { () -> String? in
                 do {
                     var changes: [String: Any?] = [:]
-                    let val: Any? = enabled ? nil : false
+                    let val: Any? = enabled ? true : nil
                     for key in Self.forceKeys {
                         changes.updateValue(val, forKey: key)
                     }
@@ -538,8 +557,35 @@ struct LiquidGlassPerAppView: View {
             }.value
             busyIDs.remove(bundleID)
             if let error {
-                if enabled { disabled.insert(bundleID) } else { disabled.remove(bundleID) }
+                if enabled { self.enabled.remove(bundleID) } else { self.enabled.insert(bundleID) }
                 alertMessage = L("Failed: ") + error
+            }
+        }
+    }
+    private func enableAll() {
+        enablingAll = true
+        let targets = apps.map(\.bundleID)
+        Task {
+            let error: String? = await Task.detached(priority: .userInitiated) { () -> String? in
+                var globalOff: [String: Any?] = [:]
+                for key in Self.forceKeys { globalOff.updateValue(nil, forKey: key) }
+                _ = try? PlistStore.shared.write(.globalPreferences, changes: globalOff, log: { _ in })
+                var failures = 0
+                for bundleID in targets {
+                    var changes: [String: Any?] = [:]
+                    for key in Self.forceKeys { changes.updateValue(true, forKey: key) }
+                    do {
+                        try PlistStore.shared.write(bundleID: bundleID, changes: changes, log: { _ in })
+                    } catch { failures += 1 }
+                }
+                return failures == 0 ? nil : "\(failures) app(s) failed"
+            }.value
+            enablingAll = false
+            if let error {
+                alertMessage = L("Failed: ") + error
+                await load()
+            } else {
+                enabled = Set(targets)
             }
         }
     }
