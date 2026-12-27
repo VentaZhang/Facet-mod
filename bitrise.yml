@@ -1,0 +1,47 @@
+---
+format_version: '26'
+default_step_lib_source: https://github.com/bitrise-io/bitrise-steplib.git
+project_type: ios
+workflows:
+  primary:
+    summary: Build Facet IPA (mirrors .github/workflows/build.yml)
+    description: Install ldid, run regression scripts, make package, deploy IPA artifact.
+    steps:
+    - git-clone@8: {}
+    - script@1:
+        title: Build Facet IPA
+        inputs:
+        - content: |-
+            #!/usr/bin/env bash
+            set -ex
+            if [ -d /Applications/Xcode_26.5.app ]; then
+              sudo xcode-select -s /Applications/Xcode_26.5.app
+            fi
+            xcodebuild -version
+            brew install ldid
+            tests/verify_display_color.sh
+            tests/verify_lock_screen.sh
+            tests/verify_package_safety.sh
+            tests/verify_no_springboard_private_headers.sh
+            make package FINALPACKAGE=1
+            IPA=$(ls -t packages/Facet_*.ipa | head -n 1)
+            test -n "$IPA"
+            mkdir -p "$BITRISE_DEPLOY_DIR"
+            cp "$IPA" "$BITRISE_DEPLOY_DIR/"
+            ls -lh "$BITRISE_DEPLOY_DIR"
+    - deploy-to-bitrise-io@3: {}
+    triggers:
+      push:
+      - branch: main
+meta:
+  bitrise.io:
+    stack: osx-xcode-27.3.x
+    machine_type_id: g2.mac.medium
+app:
+  envs:
+  - BITRISE_PROJECT_PATH: Facet.xcodeproj
+    opts:
+      is_expand: false
+  - BITRISE_SCHEME: Facet
+    opts:
+      is_expand: false
