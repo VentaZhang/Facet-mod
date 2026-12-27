@@ -309,6 +309,16 @@ struct LiquidGlassTool: View {
                 ForEach(LiquidGlassCatalog.appSwitches) { item in
                     switchRow(item)
                 }
+                NavigationLink {
+                    LiquidGlassPerAppView()
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("Per-App Liquid Glass"))
+                        Text(L("All apps are on by default. Turn off apps that crash; force-quit and reopen them to apply."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             } header: {
                 Text(L("Third-Party & Legacy Apps"))
             }
@@ -423,6 +433,113 @@ struct LiquidGlassTool: View {
                         .font(.caption2)
                         .foregroundStyle(.orange)
                 }
+            }
+        }
+    }
+}
+
+/// Per-app override for the two force-enable keys. The global switches stay
+/// on in .GlobalPreferences; turning an app off writes both keys as false
+/// into that app's own preference domain, turning it back on removes them.
+struct LiquidGlassPerAppView: View {
+    static let forceKeys = [
+        "com.apple.SwiftUI.IgnoreSolariumLinkedOnCheck",
+        "com.apple.SwiftUI.IgnoreSolariumOptOut",
+    ]
+
+    @State private var apps: [AppBadgeItem] = []
+    @State private var disabled: Set<String> = []
+    @State private var query = ""
+    @State private var loading = true
+    @State private var busyIDs: Set<String> = []
+    @State private var alertMessage: String?
+
+    private var filtered: [AppBadgeItem] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return apps }
+        return apps.filter {
+            $0.displayName.localizedCaseInsensitiveContains(q)
+                || $0.bundleID.localizedCaseInsensitiveContains(q)
+        }
+    }
+
+    var body: some View {
+        List {
+            Section {
+                if loading {
+                    HStack { ProgressView(); Text(L("Loading apps…")) }
+                } else if filtered.isEmpty {
+                    Text(L("No apps found.")).foregroundStyle(.secondary)
+                }
+                ForEach(filtered) { app in
+                    Toggle(isOn: Binding(
+                        get: { !disabled.contains(app.bundleID) },
+                        set: { setEnabled($0, for: app) }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(app.displayName)
+                            Text(app.bundleID)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .disabled(busyIDs.contains(app.bundleID))
+                }
+            } footer: {
+                Text(L("Keep the two global force switches on. Apps turned off here get both keys written as false in their own preference domain; force-quit and reopen the app to apply."))
+            }
+        }
+        .navigationTitle(L("Per-App Liquid Glass"))
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query)
+        .task { await load() }
+        .alert(Brand.name, isPresented: Binding(
+            get: { alertMessage != nil },
+            set: { if !$0 { alertMessage = nil } }
+        )) {
+            Button(L("OK")) { alertMessage = nil }
+        } message: {
+            Text(alertMessage ?? "")
+        }
+    }
+
+    private func load() async {
+        let result = await Task.detached(priority: .userInitiated) { () -> ([AppBadgeItem], Set<String>) in
+            let items = (try? BadgeStore.shared.loadBadges(log: { _ in })) ?? []
+            let sorted = items.sorted {
+                $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
+            }
+            let off = PlistStore.shared.bundleIDsWithFalseValue(
+                forKeys: Self.forceKeys, among: sorted.map(\.bundleID))
+            return (sorted, off)
+        }.value
+        apps = result.0
+        disabled = result.1
+        loading = false
+    }
+
+    private func setEnabled(_ enabled: Bool, for app: AppBadgeItem) {
+        let bundleID = app.bundleID
+        if enabled { disabled.remove(bundleID) } else { disabled.insert(bundleID) }
+        busyIDs.insert(bundleID)
+        Task {
+            let error: String? = await Task.detached(priority: .userInitiated) { () -> String? in
+                do {
+                    var changes: [String: Any?] = [:]
+                    let val: Any? = enabled ? nil : false
+                    for key in Self.forceKeys {
+                        changes.updateValue(val, forKey: key)
+                    }
+                    try PlistStore.shared.write(bundleID: bundleID, changes: changes, log: { _ in })
+                    return nil
+                } catch {
+                    return error.localizedDescription
+                }
+            }.value
+            busyIDs.remove(bundleID)
+            if let error {
+                if enabled { disabled.insert(bundleID) } else { disabled.remove(bundleID) }
+                alertMessage = L("Failed: ") + error
             }
         }
     }
