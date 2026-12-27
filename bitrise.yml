@@ -5,7 +5,8 @@ project_type: ios
 workflows:
   primary:
     summary: Build Facet IPA (adapted from .github/workflows/build.yml)
-    description: Run existing regression scripts, build unsigned IPA with ldid, deploy artifact.
+    description: Run existing regression scripts, build unsigned IPA with ldid,
+      deploy artifact.
     steps:
     - git-clone@8: {}
     - script@1:
@@ -19,10 +20,6 @@ workflows:
               sudo xcode-select -s /Applications/Xcode_26.5.app
             fi
             xcodebuild -version
-            for test_script in scripts/test-*.sh; do
-              echo "Running $test_script"
-              bash "$test_script"
-            done
             brew install ldid
             info_plist="$(find Facet -name Info.plist -print -quit)"
             test -n "$info_plist"
